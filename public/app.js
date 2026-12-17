@@ -1,0 +1,471 @@
+import {
+  today,
+  months,
+  fa,
+  digits,
+  due,
+  length,
+  key,
+  greg,
+} from "./calendar.js";
+const $ = (s) => document.querySelector(s),
+  root = $("#app");
+const esc = (v) =>
+  String(v).replace(
+    /[&<>"']/g,
+    (c) =>
+      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[
+        c
+      ],
+  );
+const initial = today();
+$("#date").textContent =
+  fa(initial[2]) +
+  " " +
+  months[initial[1] - 1] +
+  " " +
+  fa(initial[0]).replace(/٬/g, "");
+let user = JSON.parse(localStorage.getItem("gh-user")),
+  register = false,
+  tab = "month",
+  year = initial[0],
+  month = initial[1],
+  status = "",
+  timer,
+  offset = 0;
+const empty = () => ({ plans: [], paid: [], queue: [] }),
+  cache = (id) => "gh-data-" + id;
+const load = (id) => JSON.parse(localStorage.getItem(cache(id))) || empty();
+const save = (id, data) =>
+  localStorage.setItem(cache(id), JSON.stringify(data));
+const locked = (id, fn) => navigator.locks.request("gh-write-" + id, fn);
+function msg(s) {
+  $("#message").textContent = s;
+  clearTimeout(timer);
+  timer = setTimeout(() => ($("#message").textContent = ""), 7000);
+}
+async function api(body) {
+  const r = await fetch("/api/ledger", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(15000),
+  });
+  const data = await r.json();
+  if (!r.ok) throw Object.assign(Error(data.error), { status: r.status });
+  return data;
+}
+function apply(state, op) {
+  if (op.action === "create" && !state.plans.some((p) => p.id === op.plan.id))
+    state.plans.push(op.plan);
+  if (op.action === "pay") {
+    const k = op.planId + ":" + op.index;
+    if (!state.paid.includes(k)) state.paid.push(k);
+  }
+}
+async function enqueue(op) {
+  const id = user.id;
+  await locked(id, () => {
+    const s = load(id);
+    apply(s, op);
+    s.queue.push({ ...op, opId: crypto.randomUUID() });
+    save(id, s);
+  });
+  draw();
+  sync();
+}
+async function sync() {
+  if (!user || !navigator.onLine) {
+    indicate();
+    return;
+  }
+  const id = user.id;
+  await navigator.locks.request(
+    "gh-sync-" + id,
+    { ifAvailable: true },
+    async (lock) => {
+      if (!lock) return;
+      try {
+        for (const op of load(id).queue) {
+          await api({ ...op, owner: id });
+          await locked(id, () => {
+            const s = load(id);
+            s.queue = s.queue.filter((x) => x.opId !== op.opId);
+            save(id, s);
+          });
+        }
+        const fresh = await api({ action: "read", owner: id });
+        await locked(id, () => {
+          if (user?.id !== id) return;
+          const queue = load(id).queue;
+          queue.forEach((op) => apply(fresh, op));
+          save(id, { ...fresh, queue });
+        });
+        status = "";
+      } catch (e) {
+        status =
+          e.status === 401
+            ? "ورود دوباره لازم است"
+            : "ارتباط با سرور برقرار نشد";
+      }
+      if (user?.id === id && !$("dialog[open]")) draw();
+    },
+  );
+}
+function indicate() {
+  if ($("#sync") && user) {
+    const n = load(user.id).queue.length;
+    $("#sync").textContent = [
+      !navigator.onLine ? "آفلاین" : status || "آنلاین",
+      n ? fa(n) + " تغییر در انتظار ارسال" : "",
+    ]
+      .filter(Boolean)
+      .join(" · ");
+  }
+}
+function auth() {
+  root.innerHTML =
+    '<div class="auth"><div class="form"><h1>' +
+    (register ? "ساخت حساب" : "ورود به دفتر قسط") +
+    '</h1><form id="auth"><label for="email">ایمیل</label><input id="email" type="email" dir="ltr" autocomplete="username" required><label for="pw">گذرواژه</label><input id="pw" type="password" dir="ltr" minlength="10" maxlength="128" autocomplete="' +
+    (register ? "new-password" : "current-password") +
+    '" required><small>حداقل ۱۰ نویسه</small><button class="primary">' +
+    (register ? "ساخت حساب" : "ورود") +
+    '</button></form><button class="link" id="switch">' +
+    (register ? "حساب دارید؟ وارد شوید" : "حساب ندارید؟ ثبت‌نام کنید") +
+    '</button></div><aside class="cover"><div class="sheet" aria-hidden="true"><small>روز سررسید</small><b>۲۵</b></div><h2>دفتر شخصی اقساط شما</h2><p>سررسیدها، پرداخت‌ها و ماندهٔ اقساط را یک‌جا ببینید.</p></aside></div>';
+  $("#switch").onclick = () => {
+    register = !register;
+    auth();
+  };
+  $("#auth").onsubmit = async (e) => {
+    e.preventDefault();
+    const button = e.submitter;
+    button.disabled = true;
+    try {
+      const u = await api({
+        action: register ? "register" : "login",
+        email: $("#email").value,
+        password: $("#pw").value,
+      });
+      user = u;
+      localStorage.setItem("gh-user", JSON.stringify(u));
+      status = "";
+      draw();
+      sync();
+    } catch (e) {
+      msg(
+        e.message && e.status
+          ? e.message
+          : "ورود به حساب به اینترنت نیاز دارد.",
+      );
+    } finally {
+      button.disabled = false;
+    }
+  };
+}
+const options = (a, v) =>
+  a
+    .map(
+      ([id, n]) =>
+        '<option value="' +
+        id +
+        '" ' +
+        (id === v ? "selected" : "") +
+        ">" +
+        n +
+        "</option>",
+    )
+    .join("");
+function draw() {
+  if (!user) {
+    auth();
+    return;
+  }
+  const s = load(user.id),
+    paid = new Set(s.paid),
+    rows = [],
+    now = key(today());
+  let total = 0n,
+    settled = 0n;
+  for (const p of s.plans)
+    for (let i = 0; i < p.count; i++) {
+      const date = due(p, i),
+        done = paid.has(p.id + ":" + i);
+      if (
+        tab === "pending"
+          ? done
+          : date[0] !== year || (tab === "month" && date[1] !== month)
+      )
+        continue;
+      total += BigInt(p.amount);
+      if (done) settled += BigInt(p.amount);
+      rows.push({ p, i, date, done, sort: key(date) });
+    }
+  rows.sort(
+    (a, b) =>
+      a.sort.localeCompare(b.sort) || a.p.title.localeCompare(b.p.title, "fa"),
+  );
+  offset = Math.min(
+    offset,
+    Math.max(0, Math.floor((rows.length - 1) / 30) * 30),
+  );
+  const cards = [
+    ["ماندهٔ پرداخت", total - settled],
+    ["پرداخت‌شده", settled],
+    ["مجموع اقساط", total],
+  ];
+  const labels = {
+    month: "ماهانه",
+    year: "سالانه",
+    pending: "در انتظار پرداخت",
+  };
+  root.innerHTML =
+    '<div class="top"><div><h1>دفتر اقساط من</h1><span id="sync"></span></div><div class="actions"><button id="new" class="primary">＋ ثبت اقساط</button><button id="exit">' +
+    (status.includes("ورود") ? "ورود دوباره" : "خروج") +
+    '</button></div></div><nav aria-label="گزارش‌ها">' +
+    Object.entries(labels)
+      .map(
+        ([v, n]) =>
+          '<button data-tab="' +
+          v +
+          '" aria-pressed="' +
+          (v === tab) +
+          '">' +
+          n +
+          "</button>",
+      )
+      .join("") +
+    '</nav><div class="period">' +
+    (tab === "pending"
+      ? "همهٔ سررسیدهای پرداخت‌نشده"
+      : (tab === "month"
+          ? '<select id="month" aria-label="ماه">' +
+            options(
+              months.map((n, i) => [i + 1, n]),
+              month,
+            ) +
+            "</select>"
+          : "") +
+        '<input id="year" type="text" inputmode="numeric" aria-label="سال شمسی" value="' +
+        fa(year).replace(/٬/g, "") +
+        '">') +
+    '</div><div class="stats">' +
+    cards
+      .map(
+        ([n, v]) =>
+          '<div class="card"><small>' +
+          n +
+          "</small><b>" +
+          fa(v) +
+          "</b><small>ریال</small></div>",
+      )
+      .join("") +
+    '</div><section class="panel"><h2>ریز اقساط · ' +
+    fa(rows.length) +
+    "</h2>" +
+    rows
+      .slice(offset, offset + 30)
+      .map(
+        ({ p, i, date, done, sort }) =>
+          '<div class="row"><div><strong>' +
+          esc(p.title) +
+          "</strong><small>قسط " +
+          fa(i + 1) +
+          " از " +
+          fa(p.count) +
+          " · " +
+          fa(date[2]) +
+          " " +
+          months[date[1] - 1] +
+          " " +
+          fa(date[0]).replace(/٬/g, "") +
+          '</small><small dir="ltr">' +
+          greg(date) +
+          '</small></div><div class="amt"><b>' +
+          fa(p.amount) +
+          ' ریال</b><small class="' +
+          (done ? "paid" : "tag") +
+          '">' +
+          (done
+            ? "پرداخت‌شده"
+            : sort < now
+              ? "عقب‌افتاده"
+              : sort === now
+                ? "سررسید امروز"
+                : "در انتظار پرداخت") +
+          "</small></div>" +
+          (done
+            ? ""
+            : '<button data-pay="' + p.id + ":" + i + '">ثبت پرداخت</button>') +
+          "</div>",
+      )
+      .join("") +
+    (rows.length
+      ? ""
+      : '<p class="muted">قسطی برای این گزارش ثبت نشده است.</p>') +
+    (rows.length > 30
+      ? '<div class="actions"><button id="prev" ' +
+        (!offset ? "disabled" : "") +
+        '>قبلی</button><button id="next" ' +
+        (offset + 30 >= rows.length ? "disabled" : "") +
+        ">بعدی</button></div>"
+      : "") +
+    "</section><dialog></dialog>";
+  indicate();
+  root.querySelectorAll("[data-tab]").forEach(
+    (b) =>
+      (b.onclick = () => {
+        tab = b.dataset.tab;
+        offset = 0;
+        draw();
+      }),
+  );
+  if ($("#year"))
+    $("#year").onchange = (e) => {
+      const y = Number(digits(e.target.value));
+      if (Number.isInteger(y) && y >= 1300 && y < 2000) year = y;
+      offset = 0;
+      draw();
+    };
+  if ($("#month"))
+    $("#month").onchange = (e) => {
+      month = +e.target.value;
+      offset = 0;
+      draw();
+    };
+  if ($("#next")) {
+    $("#next").onclick = () => {
+      offset += 30;
+      draw();
+    };
+    $("#prev").onclick = () => {
+      offset -= 30;
+      draw();
+    };
+  }
+  $("#new").onclick = form;
+  $("#exit").onclick = async () => {
+    if (status.includes("ورود")) {
+      user = null;
+      localStorage.removeItem("gh-user");
+      auth();
+      return;
+    }
+    if (load(user.id).queue.length) {
+      msg("پیش از خروج باید تغییرات همگام شوند.");
+      sync();
+      return;
+    }
+    try {
+      await api({ action: "logout" });
+      localStorage.removeItem(cache(user.id));
+      localStorage.removeItem("gh-user");
+      user = null;
+      register = false;
+      auth();
+    } catch {
+      msg("برای خروج امن دوباره به اینترنت وصل شوید.");
+    }
+  };
+  root.querySelectorAll("[data-pay]").forEach(
+    (b) =>
+      (b.onclick = () => {
+        const [planId, i] = b.dataset.pay.split(":");
+        const p = s.plans.find((x) => x.id === planId);
+        const d = $("dialog");
+        d.innerHTML =
+          "<h2>ثبت پرداخت</h2><p>" +
+          esc(p.title) +
+          " · قسط " +
+          fa(+i + 1) +
+          " · " +
+          fa(p.amount) +
+          ' ریال</p><div class="actions"><button id="ok" class="primary">تأیید پرداخت</button><button id="cancel">انصراف</button></div>';
+        d.showModal();
+        $("#cancel").onclick = () => d.close();
+        $("#ok").onclick = () =>
+          enqueue({ action: "pay", planId, index: +i }).catch(() =>
+            msg("ذخیرهٔ پرداخت ممکن نشد."),
+          );
+      }),
+  );
+}
+function form() {
+  const [y, m, day] = today(),
+    d = $("dialog");
+  d.innerHTML =
+    '<form id="plan"><h2>ثبت برنامهٔ اقساط</h2><label for="title">عنوان</label><input id="title" maxlength="100" required placeholder="مثلاً وام مسکن"><label for="amount">مبلغ هر قسط (ریال)</label><input id="amount" inputmode="numeric" required><label for="yy">اولین سررسید شمسی</label><div class="trio"><input id="yy" aria-label="سال" inputmode="numeric" value="' +
+    y +
+    '"><select id="mm" aria-label="ماه">' +
+    options(
+      months.map((n, i) => [i + 1, n]),
+      m,
+    ) +
+    '</select><input id="dd" aria-label="روز" inputmode="numeric" value="' +
+    day +
+    '"></div><div class="grid"><div><label for="interval">فاصله (ماه)</label><input id="interval" inputmode="numeric" value="۱"></div><div><label for="count">تعداد اقساط</label><input id="count" inputmode="numeric" value="۱۲"></div></div><small>در ماه‌های کوتاه‌تر، سررسید به آخرین روز ماه منتقل می‌شود.</small><p id="err" role="alert"></p><div class="actions"><button class="primary">ذخیرهٔ برنامه</button><button type="button" id="cancel">انصراف</button></div></form>';
+  d.showModal();
+  $("#cancel").onclick = () => d.close();
+  $("#plan").onsubmit = async (e) => {
+    e.preventDefault();
+    const num = (id) => Number(digits($(id).value)),
+      a = num("#yy"),
+      b = num("#mm"),
+      c = num("#dd"),
+      count = num("#count"),
+      interval = num("#interval"),
+      amount = digits($("#amount").value).replace(/[٬,\s]/g, ""),
+      title = $("#title").value.trim();
+    if (
+      !title ||
+      ![a, c, count, interval].every(Number.isInteger) ||
+      a < 1300 ||
+      a > 1600 ||
+      c < 1 ||
+      c > length(a, b) ||
+      count < 1 ||
+      count > 360 ||
+      interval < 1 ||
+      interval > 12 ||
+      !/^\d{1,15}$/.test(amount) ||
+      +amount <= 0
+    ) {
+      $("#err").textContent =
+        "عنوان، تاریخ و مبلغ را بررسی کنید. تعداد باید بین ۱ تا ۳۶۰ و فاصله بین ۱ تا ۱۲ ماه باشد.";
+      return;
+    }
+    try {
+      await enqueue({
+        action: "create",
+        plan: {
+          id: crypto.randomUUID(),
+          title,
+          amount,
+          first: key([a, b, c]),
+          count,
+          interval,
+        },
+      });
+      msg("برنامهٔ اقساط ذخیره شد.");
+    } catch {
+      $("#err").textContent = "فضای ذخیره‌سازی دستگاه را بررسی کنید.";
+    }
+  };
+}
+window.addEventListener("online", sync);
+window.addEventListener("offline", indicate);
+window.addEventListener("storage", (e) => {
+  if (e.key === "gh-user") location.reload();
+  else if (user && e.key === cache(user.id) && !$("dialog[open]")) draw();
+});
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) sync();
+});
+setInterval(sync, 60000);
+if ("serviceWorker" in navigator)
+  navigator.serviceWorker
+    .register("/sw.js")
+    .catch(() => msg("نصب حالت آفلاین ممکن نشد."));
+draw();
+sync();

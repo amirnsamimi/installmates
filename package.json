@@ -1,0 +1,23 @@
+{
+  "name": "daftar-ghest",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": "24.x"
+  },
+  "scripts": {
+    "dev": "node --env-file-if-exists=.env --env-file-if-exists=.env.local dev.mjs",
+    "test": "node --test tests/*.test.mjs",
+    "build": "node scripts/build.mjs",
+    "start": "node --env-file-if-exists=.env --env-file-if-exists=.env.local dev.mjs"
+  },
+  "dependencies": {
+    "@neon/config": "^1.16.0",
+    "@neon/env": "^2.1.27",
+    "@vercel/functions": "^4.0.3",
+    "pg": "^8.23.1"
+  },
+  "devDependencies": {
+    "embedded-postgres": "^19.0.0-beta.20"
+  }
+}

@@ -1,0 +1,8 @@
+node_modules/
+.env*
+.neon/
+dist/
+*.sqlite*
+.vercel/
+__pycache__/
+.test-tmp/
