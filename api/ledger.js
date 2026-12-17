@@ -7,6 +7,7 @@ import {
 } from "node:crypto";
 import { promisify } from "node:util";
 import { database } from "../core/db.mjs";
+import { identity, validEndpoint } from "../core/push.mjs";
 import { length } from "../public/calendar.js";
 const scrypt = promisify(hash),
   digest = (s) => createHash("sha256").update(s).digest("hex");
@@ -154,13 +155,23 @@ export default async function handler(req, res) {
     if (!user || user.owner !== b.owner)
       fail(401, "برای همگام‌سازی دوباره وارد حساب شوید.");
     const owner = user.owner;
+    if (b.action === "pushKey") return send(200, { key: (await identity(q)).publicKey });
+    if (b.action === "enablePush" || b.action === "disablePush") {
+      if (!validEndpoint(b.endpoint)) invalid();
+      if (b.action === "enablePush") {
+        await q("INSERT INTO gh_push_devices(endpoint,session) VALUES(?,?) ON CONFLICT(endpoint) DO UPDATE SET session=excluded.session", [b.endpoint,token]);
+      } else {
+        await q("DELETE FROM gh_push_devices WHERE endpoint=? AND session=?", [b.endpoint,token]);
+      }
+      return send(200, {});
+    }
     if (b.action === "create") {
       const p = planData(b.plan);
       await q(
         "INSERT INTO gh_plans VALUES(?,?,?) ON CONFLICT(owner,id) DO NOTHING",
         [owner, p.id, JSON.stringify(p)],
       );
-    } else if (b.action === "pay") {
+    } else if (b.action === "pay" || b.action === "undo") {
       if (!uuid(b.planId) || !Number.isInteger(b.index)) invalid();
       const [p] = await q("SELECT body FROM gh_plans WHERE owner=? AND id=?", [
         owner,
@@ -168,7 +179,7 @@ export default async function handler(req, res) {
       ]);
       if (!p || b.index < 0 || b.index >= JSON.parse(p.body).count) invalid();
       await q(
-        "INSERT INTO gh_paid VALUES(?,?,?) ON CONFLICT(owner,plan,idx) DO NOTHING",
+        b.action === "undo" ? "DELETE FROM gh_paid WHERE owner=? AND plan=? AND idx=?" : "INSERT INTO gh_paid VALUES(?,?,?) ON CONFLICT(owner,plan,idx) DO NOTHING",
         [owner, b.planId, b.index],
       );
     } else if (b.action === "read") {

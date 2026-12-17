@@ -332,3 +332,10 @@ dialog .actions {
     padding: 24px;
   }
 }
+
+.loans {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:1rem}
+.loan {display:grid;text-align:start;padding:1.4rem;gap:.45rem;background:white;border-radius:1rem}
+.loan strong {font-size:1.25rem;overflow-wrap:anywhere}
+.loan b {font-size:1.5rem;color:var(--green)}
+.drawer {margin:0;margin-inline-start:0;inset-block:0;inset-inline-start:0;inset-inline-end:auto;height:100dvh;max-height:100dvh;width:min(80vw,320px);border-radius:0;padding:1.5rem}
+.drawer button {display:block;width:100%;margin-bottom:.8rem;text-align:start}

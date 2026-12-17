@@ -49,3 +49,19 @@ self.addEventListener("fetch", (event) => {
       ),
   );
 });
+
+self.addEventListener("push", event => {
+  event.waitUntil(self.registration.showNotification("installMates", {
+    body: "امروز موعد پرداخت قسط دارید.", lang: "fa", dir: "rtl",
+    tag: "installmate-due", icon: "/icon192.png"
+  }));
+});
+self.addEventListener("notificationclick", event => {
+  event.notification.close();
+  event.waitUntil((async () => {
+    for (const client of await self.clients.matchAll({type:"window"})) {
+      if (new URL(client.url).origin === self.location.origin) return client.focus();
+    }
+    return self.clients.openWindow("/");
+  })());
+});

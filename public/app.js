@@ -27,6 +27,8 @@ $("#date").textContent =
   fa(initial[0]).replace(/٬/g, "");
 let user = JSON.parse(localStorage.getItem("gh-user")),
   register = false,
+  screen = "dashboard",
+  selectedPlan = "",
   tab = "month",
   year = initial[0],
   month = initial[1],
@@ -58,6 +60,7 @@ async function api(body) {
 function apply(state, op) {
   if (op.action === "create" && !state.plans.some((p) => p.id === op.plan.id))
     state.plans.push(op.plan);
+  if (op.action === "undo") state.paid = state.paid.filter(k => k !== op.planId + ":" + op.index);
   if (op.action === "pay") {
     const k = op.planId + ":" + op.index;
     if (!state.paid.includes(k)) state.paid.push(k);
@@ -124,6 +127,8 @@ function indicate() {
   }
 }
 function auth() {
+  screen = "dashboard";
+  selectedPlan = "";
   root.innerHTML =
     '<div class="auth"><div class="form"><h1>' +
     (register ? "ساخت حساب" : "ورود به دفتر قسط") +
@@ -177,6 +182,65 @@ const options = (a, v) =>
         "</option>",
     )
     .join("");
+function configureReminderButton(button, owner) {
+  if (!("serviceWorker" in navigator && "PushManager" in window && "Notification" in window)) return;
+  const setting = "gh-reminders-" + owner;
+  const active = localStorage.getItem(setting) === "on" && Notification.permission === "granted";
+  button.hidden = false;
+  button.textContent = active ? "خاموش کردن یادآور" : "یادآور سررسید";
+  button.title = "یادآوری اقساط پرداخت‌نشده در روز سررسید";
+  button.onclick = async () => {
+    button.disabled = true;
+    try {
+      if (!active && await Notification.requestPermission() !== "granted") {
+        msg("برای یادآوری، مجوز اعلان را در تنظیمات مرورگر فعال کنید.");
+        return;
+      }
+      const reg = await navigator.serviceWorker.ready;
+      let sub = await reg.pushManager.getSubscription();
+      if (active) {
+        if (sub) {
+          await api({action:"disablePush", owner, endpoint:sub.endpoint});
+          await sub.unsubscribe();
+        }
+        localStorage.removeItem(setting);
+      } else {
+        const {key} = await api({action:"pushKey", owner});
+        const bytes = Uint8Array.from(atob(key.replace(/-/g,"+").replace(/_/g,"/")), c=>c.charCodeAt(0));
+        sub ||= await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:bytes});
+        await api({action:"enablePush", owner, endpoint:sub.endpoint});
+        localStorage.setItem(setting,"on");
+      }
+      msg(active ? "یادآور خاموش شد." : "یادآور سررسید برای این دستگاه فعال شد.");
+      draw();
+    } catch { msg("تنظیم یادآور انجام نشد. اتصال و مجوز اعلان را بررسی کنید."); }
+    finally { button.disabled = false; }
+  };
+}
+
+const sections = { dashboard: "داشبورد", list: "فهرست اقساط", reports: "گزارش‌ها" };
+function openMenu() {
+  const d = $("dialog");
+  d.className = "drawer";
+  d.setAttribute("aria-label","منوی اصلی");
+  d.innerHTML = '<button id="closeMenu">بستن منو ×</button>' +
+    Object.entries(sections).map(([v,n])=>'<button data-section="'+v+'">'+n+'</button>').join("");
+  d.onclose = () => { d.className=""; d.removeAttribute("aria-label"); };
+  $("#closeMenu").onclick = () => d.close();
+  d.querySelectorAll("[data-section]").forEach(b=>b.onclick=()=>{
+    screen=b.dataset.section; offset=0; draw(); $("#menu").focus();
+  });
+  d.showModal();
+}
+function dashboard(state, paid) {
+  if (!state.plans.length) return '<section class="panel"><h2>هنوز وامی ثبت نشده است</h2><p>برای شروع، ثبت اقساط را انتخاب کنید.</p></section>';
+  return '<section class="loans">' + state.plans.map(p=>{
+    const total = BigInt(p.amount) * BigInt(p.count);
+    let remaining = total;
+    for(let i=0;i<p.count;i++) if(paid.has(p.id+":"+i)) remaining -= BigInt(p.amount);
+    return '<button class="loan" data-plan="'+esc(p.id)+'"><strong>'+esc(p.title)+'</strong><span>ماندهٔ پرداخت</span><b>'+fa(remaining)+' ریال</b><small>کل وام: '+fa(total)+' ریال</small></button>';
+  }).join("") + '</section>';
+}
 function draw() {
   if (!user) {
     auth();
@@ -193,7 +257,7 @@ function draw() {
       const date = due(p, i),
         done = paid.has(p.id + ":" + i);
       if (
-        tab === "pending"
+        screen === "details" ? p.id !== selectedPlan : screen === "list" ? false : tab === "pending"
           ? done
           : date[0] !== year || (tab === "month" && date[1] !== month)
       )
@@ -221,9 +285,9 @@ function draw() {
     pending: "در انتظار پرداخت",
   };
   root.innerHTML =
-    '<div class="top"><div><h1>دفتر اقساط من</h1><span id="sync"></span></div><div class="actions"><button id="new" class="primary">＋ ثبت اقساط</button><button id="exit">' +
+    '<div class="top"><div><button id="menu" aria-haspopup="dialog" aria-label="باز کردن منو">☰ منو</button><h1>' + esc(screen === "details" ? s.plans.find(p=>p.id===selectedPlan)?.title || "جزئیات" : sections[screen]) + '</h1><span id="sync"></span></div><div class="actions"><button id="new" class="primary">＋ ثبت اقساط</button><button id="push" hidden></button><button id="exit">' +
     (status.includes("ورود") ? "ورود دوباره" : "خروج") +
-    '</button></div></div><nav aria-label="گزارش‌ها">' +
+    ('</button></div></div>') + (screen === 'dashboard' ? dashboard(s,paid) : (screen === 'reports' ? '<nav aria-label="گزارش‌ها">' +
     Object.entries(labels)
       .map(
         ([v, n]) =>
@@ -250,7 +314,7 @@ function draw() {
         '<input id="year" type="text" inputmode="numeric" aria-label="سال شمسی" value="' +
         fa(year).replace(/٬/g, "") +
         '">') +
-    '</div><div class="stats">' +
+    '</div>' : '') + '<div class="stats">' +
     cards
       .map(
         ([n, v]) =>
@@ -296,7 +360,7 @@ function draw() {
                 : "در انتظار پرداخت") +
           "</small></div>" +
           (done
-            ? ""
+            ? '<button data-undo="true" data-pay="' + p.id + ":" + i + '">لغو پرداخت</button>'
             : '<button data-pay="' + p.id + ":" + i + '">ثبت پرداخت</button>') +
           "</div>",
       )
@@ -311,7 +375,9 @@ function draw() {
         (offset + 30 >= rows.length ? "disabled" : "") +
         ">بعدی</button></div>"
       : "") +
-    "</section><dialog></dialog>";
+    "</section>") + "<dialog></dialog>";
+  $("#menu").onclick = () => openMenu();
+  root.querySelectorAll("[data-plan]").forEach(b=>b.onclick=()=>{selectedPlan=b.dataset.plan; screen="details"; offset=0; draw();});
   indicate();
   root.querySelectorAll("[data-tab]").forEach(
     (b) =>
@@ -344,9 +410,11 @@ function draw() {
       draw();
     };
   }
+  configureReminderButton($("#push"), user.id);
   $("#new").onclick = form;
   $("#exit").onclick = async () => {
     if (status.includes("ورود")) {
+      localStorage.removeItem("gh-reminders-" + user.id);
       user = null;
       localStorage.removeItem("gh-user");
       auth();
@@ -359,6 +427,7 @@ function draw() {
     }
     try {
       await api({ action: "logout" });
+      localStorage.removeItem("gh-reminders-" + user.id);
       localStorage.removeItem(cache(user.id));
       localStorage.removeItem("gh-user");
       user = null;
@@ -375,17 +444,17 @@ function draw() {
         const p = s.plans.find((x) => x.id === planId);
         const d = $("dialog");
         d.innerHTML =
-          "<h2>ثبت پرداخت</h2><p>" +
+          "<h2>" + (b.dataset.undo ? "لغو پرداخت" : "ثبت پرداخت") + "</h2><p>" +
           esc(p.title) +
           " · قسط " +
           fa(+i + 1) +
           " · " +
           fa(p.amount) +
-          ' ریال</p><div class="actions"><button id="ok" class="primary">تأیید پرداخت</button><button id="cancel">انصراف</button></div>';
+          ' ریال</p><div class="actions"><button id="ok" class="primary">تأیید</button><button id="cancel">انصراف</button></div>';
         d.showModal();
         $("#cancel").onclick = () => d.close();
         $("#ok").onclick = () =>
-          enqueue({ action: "pay", planId, index: +i }).catch(() =>
+          enqueue({ action: b.dataset.undo ? "undo" : "pay", planId, index: +i }).catch(() =>
             msg("ذخیرهٔ پرداخت ممکن نشد."),
           );
       }),
