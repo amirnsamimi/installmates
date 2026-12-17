@@ -1,3 +1,10 @@
+@font-face {
+  font-family: "Vazirmatn";
+  src: url("/Vazirmatn.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+}
 :root {
   color-scheme: light;
   --green: #204d43;
@@ -12,7 +19,7 @@ body {
   margin: 0;
   color: var(--ink);
   background: #f6f7ef;
-  font-family: Tahoma, Arial, sans-serif;
+  font-family: "Vazirmatn", Tahoma, Arial, sans-serif;
   line-height: 1.75;
 }
 header,
@@ -86,7 +93,9 @@ main {
 }
 .sheet b {
   display: block;
-  font: bold 4rem Tahoma;
+  font-size: 4rem;
+  font-weight: bold;
+  line-height: normal;
   text-align: center;
   border-top: 2px dashed #9dac8c;
 }

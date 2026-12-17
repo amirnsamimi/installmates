@@ -6,6 +6,7 @@ const files = [
   "app.js",
   "calendar.js",
   "style.css",
+  "Vazirmatn.woff2",
   "manifest.webmanifest",
   "icon192.png",
   "icon512.png",
@@ -26,8 +27,8 @@ const sw = await readFile("public/sw.js", "utf8");
 await writeFile(
   "dist/sw.js",
   sw.replace(
-    "ghest-shell-v1",
+    "ghest-shell-v2",
     "ghest-shell-" + hash.digest("hex").slice(0, 12),
   ),
 );
-console.log("Build complete: 8 PWA assets in dist/; API syntax checked.");
+console.log("Build complete: 9 PWA assets in dist/; API syntax checked.");

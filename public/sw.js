@@ -1,10 +1,11 @@
-const version = "ghest-shell-v1";
+const version = "ghest-shell-v2";
 const files = [
   "/",
   "/index.html",
   "/app.js",
   "/calendar.js",
   "/style.css",
+  "/Vazirmatn.woff2",
   "/manifest.webmanifest",
   "/icon192.png",
   "/icon512.png",
