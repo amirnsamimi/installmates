@@ -23,6 +23,16 @@ with sync_playwright() as pw:
  p.locator('[data-tab=year]').click();assert p.locator('.row').count()>=1
  p.locator('[data-tab=pending]').click();expect(p.locator('.row')).to_have_count(11);assert p.locator('.card b').first.inner_text()=='۱٬۳۲۰٬۰۰۰'
  print('PASS synced payment after fresh login; monthly, yearly and pending reports')
+ p.locator('#menu').click();p.locator('[data-section=dashboard]').click();p.locator('[data-plan]').click()
+ p.locator('#settle').click();p.locator('#cancel').click();expect(p.locator('.paid')).to_have_count(1)
+ p.locator('#settle').click();p.locator('#approve').click();expect(p.locator('.paid')).to_have_count(12)
+ p.wait_for_function("!document.querySelector('#sync').textContent.includes('ارسال')")
+ assert len(c.request.post('http://127.0.0.1:3000/api/ledger',data={'action':'read','owner':p.evaluate("JSON.parse(localStorage.getItem('gh-user')).id")}).json()['paid'])==12
+ p.locator('#deletePlan').click();p.locator('#cancel').click();expect(p.locator('.paid')).to_have_count(12)
+ p.locator('#deletePlan').click();p.locator('#approve').click();expect(p.locator('h1')).to_have_text('داشبورد')
+ p.wait_for_function("!document.querySelector('#sync').textContent.includes('ارسال')")
+ assert c.request.post('http://127.0.0.1:3000/api/ledger',data={'action':'read','owner':p.evaluate("JSON.parse(localStorage.getItem('gh-user')).id")}).json()=={'plans':[],'paid':[]}
+ print('PASS canceled and confirmed settlement and deletion, verified database state')
  uid=p.evaluate("JSON.parse(localStorage.getItem('gh-user')).id");p.locator('#exit').click();p.locator('#switch').click() if 'حساب ندارید' in p.locator('#switch').inner_text() else None
  p.locator('#email').fill('other-'+email);p.locator('#pw').fill(password);p.locator('#auth button').click();reports(p);p.locator('[data-tab=pending]').click();expect(p.locator('.row')).to_have_count(0)
  response=c.request.post('http://127.0.0.1:3000/api/ledger',data={'action':'read','owner':uid});assert response.status==401

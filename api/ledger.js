@@ -171,13 +171,25 @@ export default async function handler(req, res) {
         "INSERT INTO gh_plans VALUES(?,?,?) ON CONFLICT(owner,id) DO NOTHING",
         [owner, p.id, JSON.stringify(p)],
       );
+    } else if (b.action === "deletePlan") {
+      if (!uuid(b.planId)) invalid();
+      await q(`WITH removed AS (
+        DELETE FROM gh_paid WHERE owner=? AND plan=?
+      ) DELETE FROM gh_plans WHERE owner=? AND id=?`, [owner,b.planId,owner,b.planId]);
+    } else if (b.action === "settle") {
+      if (!uuid(b.planId)) invalid();
+      await q(`INSERT INTO gh_paid(owner,plan,idx)
+        SELECT owner,id,i FROM gh_plans
+        CROSS JOIN LATERAL generate_series(0,(body::jsonb->>'count')::int-1) AS i
+        WHERE owner=? AND id=? ON CONFLICT DO NOTHING`, [owner,b.planId]);
     } else if (b.action === "pay" || b.action === "undo") {
       if (!uuid(b.planId) || !Number.isInteger(b.index)) invalid();
       const [p] = await q("SELECT body FROM gh_plans WHERE owner=? AND id=?", [
         owner,
         b.planId,
       ]);
-      if (!p || b.index < 0 || b.index >= JSON.parse(p.body).count) invalid();
+      if (!p) return send(200, {}); // A different device may have deleted this loan.
+      if (b.index < 0 || b.index >= JSON.parse(p.body).count) invalid();
       await q(
         b.action === "undo" ? "DELETE FROM gh_paid WHERE owner=? AND plan=? AND idx=?" : "INSERT INTO gh_paid VALUES(?,?,?) ON CONFLICT(owner,plan,idx) DO NOTHING",
         [owner, b.planId, b.index],

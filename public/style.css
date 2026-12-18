@@ -339,3 +339,5 @@ dialog .actions {
 .loan b {font-size:1.5rem;color:var(--green)}
 .drawer {margin:0;margin-inline-start:0;inset-block:0;inset-inline-start:0;inset-inline-end:auto;height:100dvh;max-height:100dvh;width:min(80vw,320px);border-radius:0;padding:1.5rem}
 .drawer button {display:block;width:100%;margin-bottom:.8rem;text-align:start}
+.loan-actions {margin-block:1rem}
+#deletePlan {color:#962f2f}

@@ -60,6 +60,16 @@ async function api(body) {
 function apply(state, op) {
   if (op.action === "create" && !state.plans.some((p) => p.id === op.plan.id))
     state.plans.push(op.plan);
+  if (op.action === "deletePlan") {
+    state.plans = state.plans.filter(p => p.id !== op.planId);
+    state.paid = state.paid.filter(k => !k.startsWith(op.planId + ":"));
+  }
+  if (op.action === "settle") {
+    const plan = state.plans.find(p => p.id === op.planId);
+    const paid = new Set(state.paid);
+    for (let i=0; plan && i<plan.count; i++) paid.add(plan.id + ":" + i);
+    state.paid = [...paid];
+  }
   if (op.action === "undo") state.paid = state.paid.filter(k => k !== op.planId + ":" + op.index);
   if (op.action === "pay") {
     const k = op.planId + ":" + op.index;
@@ -250,6 +260,8 @@ function draw() {
     paid = new Set(s.paid),
     rows = [],
     now = key(today());
+  const plan = s.plans.find(p => p.id === selectedPlan);
+  if (screen === "details" && !plan) { screen = "dashboard"; selectedPlan = ""; }
   let total = 0n,
     settled = 0n;
   for (const p of s.plans)
@@ -376,6 +388,14 @@ function draw() {
         ">بعدی</button></div>"
       : "") +
     "</section>") + "<dialog></dialog>";
+  if (screen === "details") {
+    const balance = total - settled;
+    $(".stats").insertAdjacentHTML("afterend",
+      '<div class="actions loan-actions"><button id="settle" ' + (balance === 0n ? "disabled" : "") +
+      '>تسویه حساب</button><button id="deletePlan">حذف وام</button></div>');
+    $("#settle").onclick = () => confirmLoanAction(plan, balance, "settle");
+    $("#deletePlan").onclick = () => confirmLoanAction(plan, balance, "deletePlan");
+  }
   $("#menu").onclick = () => openMenu();
   root.querySelectorAll("[data-plan]").forEach(b=>b.onclick=()=>{selectedPlan=b.dataset.plan; screen="details"; offset=0; draw();});
   indicate();
@@ -459,6 +479,26 @@ function draw() {
           );
       }),
   );
+}
+function confirmLoanAction(plan, balance, action) {
+  const deleting = action === "deletePlan";
+  const label = deleting ? "حذف وام" : "تسویه حساب";
+  const d = $("dialog");
+  d.innerHTML = '<h2 id="loanActionTitle"></h2><p id="loanWarning"></p><div class="actions"><button id="cancel" autofocus>انصراف</button><button id="approve"></button></div>';
+  d.setAttribute("aria-labelledby","loanActionTitle");
+  $("#loanActionTitle").textContent = label + " · " + plan.title;
+  $("#loanWarning").textContent = deleting
+    ? "تمام اقساط و سوابق پرداخت این وام حذف می‌شوند. این کار قابل بازگشت نیست."
+    : "ماندهٔ وام " + fa(balance) + " ریال است. همهٔ اقساط باقی‌مانده به‌عنوان پرداخت‌شده ثبت شوند؟";
+  $("#cancel").onclick = () => d.close();
+  const approve = $("#approve");
+  approve.textContent = deleting ? "بله، حذف وام" : "بله، ثبت تسویه";
+  approve.onclick = async () => {
+    approve.disabled = true;
+    try { await enqueue({action, planId:plan.id}); }
+    catch { approve.disabled = false; msg("ذخیرهٔ تغییرات ممکن نشد."); }
+  };
+  d.showModal();
 }
 function form() {
   const [y, m, day] = today(),
