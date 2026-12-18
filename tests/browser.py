@@ -11,7 +11,15 @@ with sync_playwright() as pw:
  p.evaluate('navigator.serviceWorker.ready');p.reload()
  p.locator('#new').click();p.locator('#title').fill('آزمون اقساط');p.locator('#amount').fill('۱۲۰۰۰۰');p.locator('#dd').fill('۲۵');p.locator('#plan button.primary').click()
  p.locator('[data-plan]').click();expect(p.locator('.row')).to_have_count(12)
+ p.wait_for_function("!document.querySelector('#sync').textContent.includes('ارسال')")
+ p.locator('#editPlan').click();p.locator('#title').fill('وام ویرایش شده');p.locator('#plan button.primary').click();expect(p.locator('h1')).to_have_text('وام ویرایش شده')
+ assert len(set(p.locator('.row button').evaluate_all('els=>els.map(e=>Math.round(e.getBoundingClientRect().left))')))==1
  p.locator('[data-pay]').first.click();p.locator('#ok').click();p.locator('[data-undo]').click();p.locator('#ok').click();expect(p.locator('[data-undo]')).to_have_count(0)
+ expect(p.locator('#editPlan')).to_have_count(0)
+ p.wait_for_function("!document.querySelector('#sync').textContent.includes('ارسال')")
+ owner=p.evaluate("JSON.parse(localStorage.getItem('gh-user')).id")
+ saved=c.request.post('http://127.0.0.1:3000/api/ledger',data={'action':'read','owner':owner}).json()['plans'][0]
+ assert c.request.post('http://127.0.0.1:3000/api/ledger',data={'action':'edit','owner':owner,'plan':saved}).status==409
  reports(p);p.locator('[data-tab=pending]').click();expect(p.locator('.row')).to_have_count(12)
  p.wait_for_function("!document.querySelector('#sync').textContent.includes('ارسال')")
  print('PASS registration and 12 monthly Shamsi installments')

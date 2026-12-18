@@ -60,6 +60,10 @@ async function api(body) {
 function apply(state, op) {
   if (op.action === "create" && !state.plans.some((p) => p.id === op.plan.id))
     state.plans.push(op.plan);
+  if (["pay","undo","settle"].includes(op.action)) {
+    const plan = state.plans.find(p => p.id === op.planId);
+    if (plan) plan.hasActivity = true;
+  }
   if (op.action === "deletePlan") {
     state.plans = state.plans.filter(p => p.id !== op.planId);
     state.paid = state.paid.filter(k => !k.startsWith(op.planId + ":"));
@@ -393,6 +397,13 @@ function draw() {
     $(".stats").insertAdjacentHTML("afterend",
       '<div class="actions loan-actions"><button id="settle" ' + (balance === 0n ? "disabled" : "") +
       '>تسویه حساب</button><button id="deletePlan">حذف وام</button></div>');
+    if (!plan.hasActivity && settled === 0n) {
+      const edit = document.createElement("button");
+      edit.id = "editPlan";
+      edit.textContent = "ویرایش وام";
+      $(".loan-actions").prepend(edit);
+      edit.onclick = () => form(plan);
+    }
     $("#settle").onclick = () => confirmLoanAction(plan, balance, "settle");
     $("#deletePlan").onclick = () => confirmLoanAction(plan, balance, "deletePlan");
   }
@@ -431,7 +442,7 @@ function draw() {
     };
   }
   configureReminderButton($("#push"), user.id);
-  $("#new").onclick = form;
+  $("#new").onclick = () => form();
   $("#exit").onclick = async () => {
     if (status.includes("ورود")) {
       localStorage.removeItem("gh-reminders-" + user.id);
@@ -500,8 +511,8 @@ function confirmLoanAction(plan, balance, action) {
   };
   d.showModal();
 }
-function form() {
-  const [y, m, day] = today(),
+function form(existing) {
+  const [y, m, day] = existing ? existing.first.split("/").map(Number) : today(),
     d = $("dialog");
   d.innerHTML =
     '<form id="plan"><h2>ثبت برنامهٔ اقساط</h2><label for="title">عنوان</label><input id="title" maxlength="100" required placeholder="مثلاً وام مسکن"><label for="amount">مبلغ هر قسط (ریال)</label><input id="amount" inputmode="numeric" required><label for="yy">اولین سررسید شمسی</label><div class="trio"><input id="yy" aria-label="سال" inputmode="numeric" value="' +
@@ -514,6 +525,10 @@ function form() {
     '</select><input id="dd" aria-label="روز" inputmode="numeric" value="' +
     day +
     '"></div><div class="grid"><div><label for="interval">فاصله (ماه)</label><input id="interval" inputmode="numeric" value="۱"></div><div><label for="count">تعداد اقساط</label><input id="count" inputmode="numeric" value="۱۲"></div></div><small>در ماه‌های کوتاه‌تر، سررسید به آخرین روز ماه منتقل می‌شود.</small><p id="err" role="alert"></p><div class="actions"><button class="primary">ذخیرهٔ برنامه</button><button type="button" id="cancel">انصراف</button></div></form>';
+  if (existing) {
+    $("#plan h2").textContent = "ویرایش وام";
+    for (const field of ["title","amount","interval","count"]) $("#"+field).value = existing[field];
+  }
   d.showModal();
   $("#cancel").onclick = () => d.close();
   $("#plan").onsubmit = async (e) => {
@@ -545,20 +560,27 @@ function form() {
       return;
     }
     try {
-      await enqueue({
-        action: "create",
-        plan: {
-          id: crypto.randomUUID(),
-          title,
-          amount,
-          first: key([a, b, c]),
-          count,
-          interval,
-        },
-      });
+      const plan = {id:existing?.id || crypto.randomUUID(), title, amount,
+        first:key([a,b,c]), count, interval};
+      if (existing) {
+        if (!navigator.onLine || load(user.id).queue.length) {
+          $("#err").textContent = "برای ویرایش، ابتدا به اینترنت وصل شوید و منتظر همگام‌سازی بمانید.";
+          return;
+        }
+        const owner = user.id;
+        await api({action:"edit", owner, plan});
+        await locked(owner, () => {
+          const state = load(owner);
+          const index = state.plans.findIndex(p => p.id === plan.id);
+          if (index >= 0) state.plans[index] = plan;
+          save(owner,state);
+        });
+        draw();
+        sync();
+      } else await enqueue({action:"create", plan});
       msg("برنامهٔ اقساط ذخیره شد.");
-    } catch {
-      $("#err").textContent = "فضای ذخیره‌سازی دستگاه را بررسی کنید.";
+    } catch (e) {
+      $("#err").textContent = e.status ? e.message : "فضای ذخیره‌سازی دستگاه را بررسی کنید.";
     }
   };
 }

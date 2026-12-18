@@ -341,3 +341,8 @@ dialog .actions {
 .drawer button {display:block;width:100%;margin-bottom:.8rem;text-align:start}
 .loan-actions {margin-block:1rem}
 #deletePlan {color:#962f2f}
+@media (max-width:680px) {
+  .row {display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);align-items:start;gap:.6rem 1rem}
+  .row .amt {margin:0;overflow-wrap:anywhere}
+  .row button {grid-column:2;justify-self:end;min-height:44px}
+}

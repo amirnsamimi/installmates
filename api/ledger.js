@@ -171,6 +171,13 @@ export default async function handler(req, res) {
         "INSERT INTO gh_plans VALUES(?,?,?) ON CONFLICT(owner,id) DO NOTHING",
         [owner, p.id, JSON.stringify(p)],
       );
+    } else if (b.action === "edit") {
+      const p = planData(b.plan);
+      const updated = await q(`UPDATE gh_plans SET body=?
+        WHERE owner=? AND id=? AND NOT COALESCE((body::jsonb->>'hasActivity')::boolean,false)
+        AND NOT EXISTS (SELECT 1 FROM gh_paid WHERE owner=? AND plan=?) RETURNING id`,
+        [JSON.stringify(p), owner, p.id, owner, p.id]);
+      if (!updated.length) fail(409, "این وام حذف شده یا دارای سابقهٔ پرداخت است.");
     } else if (b.action === "deletePlan") {
       if (!uuid(b.planId)) invalid();
       await q(`WITH removed AS (
@@ -178,22 +185,21 @@ export default async function handler(req, res) {
       ) DELETE FROM gh_plans WHERE owner=? AND id=?`, [owner,b.planId,owner,b.planId]);
     } else if (b.action === "settle") {
       if (!uuid(b.planId)) invalid();
-      await q(`INSERT INTO gh_paid(owner,plan,idx)
-        SELECT owner,id,i FROM gh_plans
+      await q(`WITH changed AS (UPDATE gh_plans SET body=(body::jsonb || '{"hasActivity":true}'::jsonb)::text WHERE owner=? AND id=? RETURNING *)
+        INSERT INTO gh_paid(owner,plan,idx) SELECT owner,id,i FROM changed
         CROSS JOIN LATERAL generate_series(0,(body::jsonb->>'count')::int-1) AS i
-        WHERE owner=? AND id=? ON CONFLICT DO NOTHING`, [owner,b.planId]);
+        ON CONFLICT DO NOTHING`, [owner,b.planId]);
     } else if (b.action === "pay" || b.action === "undo") {
       if (!uuid(b.planId) || !Number.isInteger(b.index)) invalid();
-      const [p] = await q("SELECT body FROM gh_plans WHERE owner=? AND id=?", [
-        owner,
-        b.planId,
-      ]);
-      if (!p) return send(200, {}); // A different device may have deleted this loan.
-      if (b.index < 0 || b.index >= JSON.parse(p.body).count) invalid();
-      await q(
-        b.action === "undo" ? "DELETE FROM gh_paid WHERE owner=? AND plan=? AND idx=?" : "INSERT INTO gh_paid VALUES(?,?,?) ON CONFLICT(owner,plan,idx) DO NOTHING",
-        [owner, b.planId, b.index],
-      );
+      if (b.index < 0) invalid();
+      const lockPlan = `WITH changed AS (
+        UPDATE gh_plans SET body=(body::jsonb || '{"hasActivity":true}'::jsonb)::text
+        WHERE owner=? AND id=? AND (body::jsonb->>'count')::int>? RETURNING owner,id
+      ) `;
+      await q(lockPlan + (b.action === "undo"
+        ? "DELETE FROM gh_paid USING changed WHERE gh_paid.owner=changed.owner AND plan=changed.id AND idx=?"
+        : "INSERT INTO gh_paid SELECT owner,id,? FROM changed ON CONFLICT DO NOTHING"),
+        [owner,b.planId,b.index,b.index]);
     } else if (b.action === "read") {
       const plans = (
         await q("SELECT body FROM gh_plans WHERE owner=?", [owner])
